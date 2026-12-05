@@ -506,7 +506,7 @@ ws_distribution <- coral_scores_df |>
   summarize(
     weighted_mean = weighted.mean(Score, w = Weight)
   ) |>
-  mutate(scenario = "Distribution Only")
+  mutate(scenario = "Distribution Indicator")
 
 ws_distribution_wo_vo <- coral_scores_df |>
   filter(Indicator %in% c("Distribution_wo_vo")
@@ -587,15 +587,20 @@ weighted_scores <- bind_rows(
 ggplot(weighted_scores) + geom_smooth(aes(x = Year, y = weighted_mean, col = scenario))
 
 ggplot(weighted_scores, aes(x = Year, y = weighted_mean, col = scenario)) +
-  geom_point(data = subset(weighted_scores, scenario %in% c("Distribution Only", "distribution_wo_vo_only"))) +
-  geom_line(data = subset(weighted_scores, scenario %in% c("Distribution Only", "distribution_wo_vo_only"))) +
-  geom_smooth(data = subset(weighted_scores, !scenario %in% c("Distribution Only", "distribution_wo_vo_only"))) +
-  scale_colour_brewer(palette = "Set2")
+  geom_point(data = subset(weighted_scores, scenario %in% c("Distribution Indicator", "distribution_wo_vo_only"))) +
+  geom_line(data = subset(weighted_scores, scenario %in% c("Distribution Indicator", "distribution_wo_vo_only"))) +
+  geom_smooth(data = subset(weighted_scores, !scenario %in% c("Distribution Indicator", "distribution_wo_vo_only"))) +
+  scale_colour_brewer(palette = "Set2") +
+  labs(
+    title = "Index Score Scenarios",
+    x = "Year",
+    y = "Score",
+  )
 
 
 ggplot(weighted_scores, aes(x = Year, y = weighted_mean, col = scenario)) +
-  geom_point(data = subset(weighted_scores, scenario %in% c("Distribution Only", "distribution_wo_vo_only"))) +
-  geom_line(data = subset(weighted_scores, scenario %in% c("Distribution Only", "distribution_wo_vo_only")))
+  geom_point(data = subset(weighted_scores, scenario %in% c("Distribution Indicator", "distribution_wo_vo_only"))) +
+  geom_line(data = subset(weighted_scores, scenario %in% c("Distribution Indicator", "distribution_wo_vo_only")))
 
 
 #--------------------------------------------------
@@ -635,6 +640,94 @@ ggplot() +
 #--------------------------------------------------------
 # SUMMARY TABLE
 #-------------------------------------------
+
+mean_scores <- weighted_scores |>
+  group_by(scenario) |>
+  summarise(
+    mean_index_score = mean(weighted_mean, na.rm = TRUE)
+  )
+
+index_variability <- weighted_scores |>
+  group_by(scenario, Year) |>
+  summarise(
+    sd = sd(weighted_mean, na.rm = TRUE),
+    .groups = "drop"
+  ) |>
+  group_by(scenario) |>
+  summarise(
+    index_variability = mean(sd, na.rm = TRUE)
+  )
+
+index_change <- weighted_scores |>
+  group_by(scenario, replicate) |>
+  arrange(Year) |>
+  summarise(
+    change = last(weighted_mean) - first(weighted_mean),
+    .groups = "drop"
+  ) |>
+  group_by(scenario) |>
+  summarise(
+    change_over_period = mean(change, na.rm = TRUE)
+  )
+
+
+summary_table <- mean_scores |>
+  left_join(index_variability, by = "scenario") |>
+  left_join(index_change, by = "scenario") |>
+  arrange(mean_index_score)
+
+summary_table
+
+
+#--------------------------------------------------------
+# genus score trends
+#-------------------------------------------
+
+genus_plot <- coral_scores_df |>
+  filter(Indicator == "Distribution") |>
+  group_by(Year, Species) |>
+  summarise(
+    mean_score = mean(Score, na.rm = TRUE),
+    sd_score = sd(Score, na.rm = TRUE),
+    .groups = "drop"
+  )
+
+ggplot(genus_plot,
+       aes(x = Year, y = mean_score, colour = Species, fill = Species)) +
+
+  geom_ribbon(
+    aes(ymin = mean_score - sd_score,
+        ymax = mean_score + sd_score),
+    alpha = 0.15,
+    colour = NA
+  ) +
+
+  geom_line(linewidth = 1) +
+
+  geom_point(size = 2) +
+
+  labs(
+    title = "Coral Distribution Scores Over Time",
+    x = "Year",
+    y = "Distribution Score",
+    colour = "Coral Genus",
+    fill = "Coral Genus"
+  ) +
+
+  theme_classic() +
+
+  theme(
+    plot.title = element_text(hjust = 0.5),
+    legend.position = "right"
+  )
+
+
+
+
+
+
+
+
 
 
 
