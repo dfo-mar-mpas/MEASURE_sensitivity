@@ -11,6 +11,7 @@ require(mgcv)
 require(terra)
 require(marmap)
 require(ggplot2)
+require(RColorBrewer)
 require(dplyr)
 
 
@@ -213,7 +214,7 @@ mpas <- gullyzones |>
 
 
 #create spatial grid once
-years <- seq(2004, 2026, 5)
+years <- seq(2004, 2026, 1)
 
 mpas <- st_transform(mpas, proj)
 gully_proj <- st_transform(gullyzones, proj)
@@ -264,110 +265,9 @@ for (r in 1:100) {
 for (yr in years) {
 
   #--------------------------------------------
-  #  Coral diversity
-  #--------------------------------------------
-
-  # hist_data <- coral_df |> st_drop_geometry() |>
-  #   filter(Year <= yr) |>
-  #   filter(Year != max(Year)) |>
-  #   mutate(genus = sub(" .*", "", sci_name))
-  #
-  # hist_long <- coral_df |> st_drop_geometry() |>
-  #   filter(Year <= yr) |>
-  #   filter(Year != max(Year)) |>
-  #   dplyr::select(Latitude, Longitude, Year, depth) |>
-  #   distinct() |>
-  #   cross_join(data.frame(genus = unique(hist_data$genus))) |>
-  #   left_join(hist_data, by = c("Latitude", "Longitude", "Year", "genus", "depth")) |>
-  #   mutate(pa = ifelse(is.na(pa), 0, pa))
-  #
-  # cur_sites <- coral_df |>
-  #   filter(Year <= yr) |>
-  #   filter(Year == max(Year)
-  #
-  #   ) |>
-  #   st_join(grid) |>
-  #   st_drop_geometry() |>
-  #   # group_by(grid_id) |>
-  #   # mutate(baseline = min(Year) == Year,
-  #   #        n_years = n_distinct(Year))
-  #   dplyr::select(Latitude, Longitude, Year, depth) |>
-  #   distinct()
-  #
-  #
-  #
-  # species <- unique(hist_long$genus)
-  #
-  # fits <- lapply(species, function(sp) {
-  #   d <- filter(hist_long, genus == sp)
-  #   gam(as.numeric(pa) ~ s(Longitude, Latitude) + s(depth) + ti(Longitude, Latitude, depth, d = c(2, 1)), data = hist_long,
-  #       family = binomial, method = "REML")
-  # })
-  # names(fits) <- species
-  #
-  # # P(present) for every species at every current site
-  # P <- sapply(fits, predict, newdata = cur_sites , type = "response")  # sites x species
-  #
-  # # simulate expected pooled richness at the current sites
-  # sim_S <- replicate(5000, sum(colSums(matrix(rbinom(length(P), 1, P), nrow(P))) > 0))
-  # lower_95 <- quantile(sim_S, 0.025)
-
-
-
-  # Historical observations (before target year)
-  # hist_wide <- coral_df |>
-  #   filter(Year <= yr) |>
-  #   mutate(numeric_pa = as.numeric(pa)) |>
-  #   st_drop_geometry() |>
-  #   pivot_wider(
-  #     id_cols = ID,
-  #     names_from = sci_name,
-  #     values_from = numeric_pa,
-  #     values_fn = max,
-  #     values_fill = 0
-  #   )
-  #
-  # current_year <- coral_df |> filter(Year <= yr) |>
-  #   filter(Year == max(Year))
-  #
-  # if (nrow(hist_wide) >= 3) {
-  #
-  # # Species accumulation curve
-  # sp_accum <- specaccum(
-  #   as.matrix(hist_wide[, -1]),
-  #   method = "random"
-  # )
-  #
-  # n_samples <- n_distinct(current_year$ID)
-  #
-  # richness_est <- predict(sp_accum, newdata = n_samples)
-  #
-  # sd_est <- approx(
-  #   x = sp_accum$sites,
-  #   y = sp_accum$sd,
-  #   xout = n_samples,
-  #   rule = 2
-  # )$y
-  #
-  # # Observed species richness
-  # S <- current_year |>
-  #   filter(pa == TRUE) |>
-  #   pull(sci_name) |>
-  #   unique() |>
-  #   length()
-  #
-  # lower_95 <- richness_est - (1.96 * sd_est)
-  #
-  # diversity_score <- as.numeric(S > lower_95) * 100 }
-  #
-  # else {
-  #   diversity_score <- NA
-  # }
-
-
-  #--------------------------------------------
   # Distribution
   #--------------------------------------------
+print(yr)
 
   coral_grid <- st_join(coral_df |> filter(Year <= yr) |>
                           dplyr::select(-ZONE_E, -Variation_Order),
@@ -409,99 +309,145 @@ zone1_2004_coral <- coral_grid |>
 
   coral_scores <- bind_rows(coral_scores, distribution_scores)
 
+
+  #--------------------------------------------
+  # Distribution without Variation Orders
+  #--------------------------------------------
+
+  coral_grid <- st_join(coral_df |> filter(Year <= yr) |>
+                          dplyr::select(-ZONE_E, -Variation_Order),
+                        grid  |>
+                          dplyr::select(area, grid_id, ZONE_E, Variation_Order), join = st_within) |>
+    mutate(protected = ZONE_E == "Zone 1")
+
+  zone1_2004_coral <- coral_grid |>
+    st_drop_geometry() |>
+    filter(Year <= 2004 & ZONE_E =="Zone 1") |>
+    group_by(genus, grid_id) |>
+    reframe(area = unique(area)) |>
+    group_by(genus) |>
+    reframe(area = sum(area)) |>
+    pull(area) |>
+    min()
+
+  distribution_wo_vo_scores <- coral_grid |>
+    st_drop_geometry() |>
+    group_by(genus, grid_id, ZONE_E, Variation_Order, protected) |>
+    reframe(area = unique(area)) |>
+    group_by(genus) |>
+
+    reframe(
+      Score = ifelse(
+        (1 - sum(area[!protected] / 5) / zone1_2004_coral) * 100 < 0,
+        0,
+        (1 - sum(area[!protected] / 5) / zone1_2004_coral) * 100
+      ),
+      not_protected = sum(area[!protected])
+    ) |>
+    mutate(
+      Year = yr,
+      Indicator = "Distribution_wo_vo",
+      replicate = r
+    ) |>
+    dplyr::select(Year, Indicator, Species = genus, Score, not_protected, replicate)
+
+
+  coral_scores <- bind_rows(coral_scores, distribution_wo_vo_scores)
+
+
   #--------------------------------------------
   # Indicators: Living tissue, size, density
   #--------------------------------------------
 
-  trend_scores <- c(
-    per_colony_living = "positive" ,   #indicators and their desired trends
-    size = "positive",
-    density = "positive",
-    zoa_growth = "negative",
-    density_w_trend = "positive",
-    zoa_w_trend = "negative"
-  )
-
-  for (indicator in names(trend_scores)) {
-
-    expected_trend <- trend_scores[[indicator]]
-
-    for (sp in unique(coral_grid$genus)) {
-
-      # Filter observations up to target year
-      coral_filtered <- coral_grid |>
-        filter(
-          pa == TRUE,
-          as.numeric(Year) <= yr,
-          genus == sp
-        ) |>
-        mutate(Year = as.numeric(as.character(Year))) |>
-        st_drop_geometry() |>
-        filter(!is.na(.data[[indicator]]))
-
-
-
-      # Check whether there is enough data to fit model
-      if (
-        nrow(coral_filtered) > 0 &&
-        n_distinct(coral_filtered$Year) > 2
-      ) {
-
-        model <- gam(as.formula(paste(indicator, "~ s(depth, k =", min(10, n_distinct(coral_filtered$depth) - 1),") + Year")), data = coral_filtered, method = "REML")
-
-        # model <- gam(as.formula(paste(indicator, "~ s(Longitude, Latitude) + s(depth) + ti(Longitude, Latitude, depth, d = c(2, 1)) + s(Year, k = 4)")), data = coral_filtered, method = "REML")
-        # model <- gam(as.formula(paste(indicator, "~ s(Longitude, Latitude,k = ",coral_filtered |> select(Latitude,Longitude) |> n_distinct(),") + s(depth, k=",n_distinct(coral_filtered$depth)-1,") + s(Year, k = ",n_distinct(coral_filtered$Year)-1,")")), data = coral_filtered, method = "REML")
-
-
-        # Spatial-temporal model
-        # model <- lm(
-        #   as.formula(paste(indicator, "~ factor(grid_id) + Year")),
-        #   data = coral_filtered
-        # )
-        #
-        if ("Year" %in%  names(coef(model))) {
-
-          slope_year <- coef(model)["Year"]
-
-          p_value <- summary(model)$p.table[
-            "Year", "Pr(>|t|)"
-          ]
-
-          indicator_score <-if (
-            !is.na(p_value) &&
-            !is.na(slope_year) &&
-            p_value < 0.05 &&
-            (
-              (expected_trend == "negative" && slope_year > 0) ||
-              (expected_trend == "positive" && slope_year < 0)
-            )
-          ) {
-            0
-          } else {
-
-            100
-          }
-
-        } else {
-          indicator_score <- NA_real_
-        }
-
-      } else {
-
-        indicator_score <- NA_real_
-      }
-
-
-      # Store individual indicator score
-      coral_scores <- bind_rows(coral_scores, data.frame(
-        Year = yr,
-        Indicator = indicator,
-        Score = indicator_score,
-        Species = sp,
-        replicate = r
-      ))
-    }
-  }
+#   trend_scores <- c(
+#     per_colony_living = "positive" ,   #indicators and their desired trends
+#     size = "positive",
+#     density = "positive",
+#     zoa_growth = "negative",
+#     density_w_trend = "positive",
+#     zoa_w_trend = "negative"
+#   )
+#
+#   for (indicator in names(trend_scores)) {
+#
+#     expected_trend <- trend_scores[[indicator]]
+#
+#     for (sp in unique(coral_grid$genus)) {
+#
+#       # Filter observations up to target year
+#       coral_filtered <- coral_grid |>
+#         filter(
+#           pa == TRUE,
+#           as.numeric(Year) <= yr,
+#           genus == sp
+#         ) |>
+#         mutate(Year = as.numeric(as.character(Year))) |>
+#         st_drop_geometry() |>
+#         filter(!is.na(.data[[indicator]]))
+#
+#
+#
+#       # Check whether there is enough data to fit model
+#       if (
+#         nrow(coral_filtered) > 0 &&
+#         n_distinct(coral_filtered$Year) > 2
+#       ) {
+#
+#         model <- gam(as.formula(paste(indicator, "~ s(depth, k =", min(10, n_distinct(coral_filtered$depth) - 1),") + Year")), data = coral_filtered, method = "REML")
+#
+#         # model <- gam(as.formula(paste(indicator, "~ s(Longitude, Latitude) + s(depth) + ti(Longitude, Latitude, depth, d = c(2, 1)) + s(Year, k = 4)")), data = coral_filtered, method = "REML")
+#         # model <- gam(as.formula(paste(indicator, "~ s(Longitude, Latitude,k = ",coral_filtered |> select(Latitude,Longitude) |> n_distinct(),") + s(depth, k=",n_distinct(coral_filtered$depth)-1,") + s(Year, k = ",n_distinct(coral_filtered$Year)-1,")")), data = coral_filtered, method = "REML")
+#
+#
+#         # Spatial-temporal model
+#         # model <- lm(
+#         #   as.formula(paste(indicator, "~ factor(grid_id) + Year")),
+#         #   data = coral_filtered
+#         # )
+#         #
+#         if ("Year" %in%  names(coef(model))) {
+#
+#           slope_year <- coef(model)["Year"]
+#
+#           p_value <- summary(model)$p.table[
+#             "Year", "Pr(>|t|)"
+#           ]
+#
+#           indicator_score <-if (
+#             !is.na(p_value) &&
+#             !is.na(slope_year) &&
+#             p_value < 0.05 &&
+#             (
+#               (expected_trend == "negative" && slope_year > 0) ||
+#               (expected_trend == "positive" && slope_year < 0)
+#             )
+#           ) {
+#             0
+#           } else {
+#
+#             100
+#           }
+#
+#         } else {
+#           indicator_score <- NA_real_
+#         }
+#
+#       } else {
+#
+#         indicator_score <- NA_real_
+#       }
+#
+#
+#       # Store individual indicator score
+#       coral_scores <- bind_rows(coral_scores, data.frame(
+#         Year = yr,
+#         Indicator = indicator,
+#         Score = indicator_score,
+#         Species = sp,
+#         replicate = r
+#       ))
+#     }
+#  }
 }
 }
 
@@ -560,16 +506,25 @@ ws_distribution <- coral_scores_df |>
   summarize(
     weighted_mean = weighted.mean(Score, w = Weight)
   ) |>
-  mutate(scenario = "distribution_only")
+  mutate(scenario = "Distribution Only")
 
-ws_real_inds <- coral_scores_df |>
-  filter(Indicator %in% c("Distribution", "density", "size", "zoa_growth", "per_colony_living")
+ws_distribution_wo_vo <- coral_scores_df |>
+  filter(Indicator %in% c("Distribution_wo_vo")
+         #, "density", "size", "zoa_growth", "per_colony_living")
   ) |>
   group_by(Year, replicate) |>
   summarize(
     weighted_mean = weighted.mean(Score, w = Weight)
   ) |>
-  mutate(scenario = "real_inds")
+  mutate(scenario = "distribution_wo_vo_only")
+# ws_real_inds <- coral_scores_df |>
+#   filter(Indicator %in% c("Distribution", "density", "size", "zoa_growth", "per_colony_living")
+#   ) |>
+#   group_by(Year, replicate) |>
+#   summarize(
+#     weighted_mean = weighted.mean(Score, w = Weight)
+#   ) |>
+#   mutate(scenario = "real_inds")
 
 # ws_real_inds_w_trends <- coral_scores_df |>
 #   filter(Indicator %in% c("Distribution", "density_w_trend", "size", "zoa_w_trend", "per_colony_living")
@@ -588,7 +543,17 @@ ws_real_inds_50fake <- coral_scores_df |>
   summarize(
     weighted_mean = weighted.mean(Score, w = Weight)
   ) |>
-  mutate(scenario = "real_inds_50fake")
+  mutate(scenario = "50 Simulated Indicators")
+
+ws_real_inds_25fake <- coral_scores_df |>
+  filter(Indicator %in% c("Distribution") |
+           ID < 26
+  ) |>
+  group_by(Year, replicate) |>
+  summarize(
+    weighted_mean = weighted.mean(Score, w = Weight)
+  ) |>
+  mutate(scenario = "25 Simulated Indicators")
 
 ws_real_inds_10fake <- coral_scores_df |>
   filter(Indicator %in% c("Distribution") |
@@ -598,7 +563,7 @@ ws_real_inds_10fake <- coral_scores_df |>
   summarize(
     weighted_mean = weighted.mean(Score, w = Weight)
   ) |>
-  mutate(scenario = "real_inds_10fake")
+  mutate(scenario = "10 Simulated Indicators")
 
 ws_real_inds_5fake <- coral_scores_df |>
   filter(Indicator %in% c("Distribution") |
@@ -608,27 +573,69 @@ ws_real_inds_5fake <- coral_scores_df |>
   summarize(
     weighted_mean = weighted.mean(Score, w = Weight)
   ) |>
-  mutate(scenario = "real_inds_5fake")
+  mutate(scenario = "5 Simulated Indicators")
 
-weighted_scores <- bind_rows(ws_distribution, ws_real_inds_50fake, ws_real_inds_10fake, ws_real_inds_5fake)
+weighted_scores <- bind_rows(
+  ws_distribution,
+ # ws_distribution_wo_vo,
+  ws_real_inds_50fake,
+  ws_real_inds_25fake,
+  ws_real_inds_10fake,
+  ws_real_inds_5fake
+)
 
 ggplot(weighted_scores) + geom_smooth(aes(x = Year, y = weighted_mean, col = scenario))
 
+ggplot(weighted_scores, aes(x = Year, y = weighted_mean, col = scenario)) +
+  geom_point(data = subset(weighted_scores, scenario %in% c("Distribution Only", "distribution_wo_vo_only"))) +
+  geom_line(data = subset(weighted_scores, scenario %in% c("Distribution Only", "distribution_wo_vo_only"))) +
+  geom_smooth(data = subset(weighted_scores, !scenario %in% c("Distribution Only", "distribution_wo_vo_only"))) +
+  scale_colour_brewer(palette = "Set2")
 
-# #ploting the gam
-# yr <- data.frame(
-#   Year = seq(min(coral_filtered$Year), max(coral_filtered$Year), length.out = 100),
-#   Longitude = median(coral_filtered$Longitude),
-#   Latitude  = median(coral_filtered$Latitude)
-# )
-#
-# p <- predict(model, newdata = yr, type = "terms", terms = "Year", se.fit = TRUE)
-# yr$fit <- as.numeric(p$fit)
-# yr$lo  <- yr$fit - 2 * as.numeric(p$se.fit)
-# yr$hi  <- yr$fit + 2 * as.numeric(p$se.fit)
-#
-# ggplot(yr, aes(Year, fit)) +
-#   geom_ribbon(aes(ymin = lo, ymax = hi), alpha = 0.25) +
-#   geom_line(linewidth = 1) +
-#   theme_minimal() +
-#   labs(y = paste("Partial effect of Year on", indicator))
+
+ggplot(weighted_scores, aes(x = Year, y = weighted_mean, col = scenario)) +
+  geom_point(data = subset(weighted_scores, scenario %in% c("Distribution Only", "distribution_wo_vo_only"))) +
+  geom_line(data = subset(weighted_scores, scenario %in% c("Distribution Only", "distribution_wo_vo_only")))
+
+
+#--------------------------------------------------
+#    PLOTS
+#--------------------------------------------------
+
+grid <- grid |>
+  mutate(
+    graph_zones =  case_when(!is.na(Variation_Order) ~ "Variation Order",
+                             ZONE_E == "Zone 3 east" ~ "Zone 3",
+                             ZONE_E == "Zone 3 west" ~ "Zone 3",
+                             .default = ZONE_E
+
+    )
+      )
+
+
+ggplot() +
+  geom_sf(data = grid, aes(fill = graph_zones), linewidth = 0.1) +
+  scale_fill_brewer(palette = "RdYlBu", na.value = "grey90") +
+  theme_minimal() +
+  labs(
+    title = "Gully MPA Protection Zones",
+    fill = "Zone"
+  )
+
+
+ggplot() +
+  geom_sf(data = gully_proj, fill = "white", colour = "black") +
+  geom_sf(data = gully_vo, fill = "darkblue", colour = "black") +
+  ggtitle("The Gully MPA and 2019 Variation Order Areas") +
+  theme_void() +
+  theme(
+    plot.title = element_text(hjust = 0.5, face = "bold")
+  )
+
+#--------------------------------------------------------
+# SUMMARY TABLE
+#-------------------------------------------
+
+
+
+
